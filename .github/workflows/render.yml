@@ -1,6 +1,6 @@
 name: render
 on: { push: { paths: ["data.bin.*"] } }
-env: { FK: "${{ secrets.FK }}", TOTAL: 8134, N: 20 }
+env: { FK: "${{ secrets.FK }}", TOTAL: 8132, N: 20 }
 jobs:
   part:
     runs-on: ubuntu-latest
@@ -33,10 +33,7 @@ jobs:
           ffmpeg -v error -f concat -safe 0 -i l.txt -i w/assets/audio/mix.m4a -map 0:v -map 1:a -c copy full.mp4; rm -r parts
           for x in 1 2; do
           ffmpeg -v error -y -i full.mp4 -c:v libx264 -preset medium -tune film -b:v 5M -maxrate 14M -bufsize 20M -pix_fmt yuv420p -pass $x -passlogfile f $([ $x = 1 ] && echo "-an -f null /dev/null" || echo "-c:a copy -movflags +faststart film.mp4") &
-          ffmpeg -v error -y -i full.mp4 -vf scale=1280:-2:flags=lanczos -c:v libx264 -preset slow -b:v 660k -pass $x -passlogfile p $([ $x = 1 ] && echo "-an -f null /dev/null" || echo "-c:a aac -b:a 112k -movflags +faststart phone.mp4") &
           wait; done
-          ls -la *.mp4; mkdir a b; $E -in film.mp4 -out a/a.bin; $E -in phone.mp4 -out b/b.bin
+          ls -la *.mp4; mkdir a; $E -in film.mp4 -out a/a.bin
       - uses: actions/upload-artifact@v4
         with: { name: film, path: a, retention-days: 5, compression-level: 0 }
-      - uses: actions/upload-artifact@v4
-        with: { name: phone, path: b, retention-days: 5, compression-level: 0 }
