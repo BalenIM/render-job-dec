@@ -1,0 +1,23 @@
+name: deliver
+on: push
+permissions: { actions: read, contents: read }
+env: { FK: "${{ secrets.FK }}" }
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - uses: actions/download-artifact@v4
+        with: { name: final, path: i, run-id: 52453036606, github-token: "${{ github.token }}" }
+      - run: |
+          D="openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK"; E="openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FK"
+          $D -in i/a.bin -out full.mp4; $D -in i/b.bin -out phone.mp4; rm -r i; ls -la *.mp4
+          C="-c:v libx264 -preset medium -tune film -b:v 8M -maxrate 16M -bufsize 24M -pix_fmt yuv420p"
+          ffmpeg -v error -y -i full.mp4 $C -pass 1 -an -f null /dev/null
+          ffmpeg -v error -y -i full.mp4 $C -pass 2 -c:a copy -movflags +faststart film.mp4
+          for f in full film; do ffprobe -v error -count_packets -show_entries stream=codec_type,duration,nb_read_packets -of csv=p=0 $f.mp4; done; ls -la *.mp4
+          mkdir a b; $E -in film.mp4 -out a/a.bin; $E -in phone.mp4 -out b/b.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: film, path: a, retention-days: 5, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: phone, path: b, retention-days: 5, compression-level: 0 }
