@@ -1,0 +1,38 @@
+name: render
+on: workflow_dispatch
+env: { FK: "${{ secrets.FK }}", TOTAL: 9946, N: 20 }
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: { fail-fast: false, matrix: { p: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - run: |
+          mkdir w && cat data.bin.* | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK | tar xf - -C w
+          cd w && npm init -y >/dev/null && npm i puppeteer-core@24 --silent
+          P=${{ matrix.p }}; A=$((TOTAL*P/N)); B=$((TOTAL*(P+1)/N))
+          node render.cjs $A $B out.mkv || node render.cjs $A $B out.mkv
+          C=$(ffprobe -v error -count_packets -select_streams v -show_entries stream=nb_read_packets -of csv=p=0 out.mkv); echo $C $((B-A)); [ "${C%,}" = "$((B-A))" ]
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FK -in out.mkv -out ../$(printf %02d $P).bin
+      - uses: actions/upload-artifact@v4
+        with: { name: "p${{ matrix.p }}", path: "*.bin", retention-days: 1, compression-level: 0 }
+  join:
+    needs: part
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - uses: actions/download-artifact@v4
+        with: { path: parts, merge-multiple: true }
+      - run: |
+          mkdir w && cat data.bin.* | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK | tar xf - -C w
+          D="openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK"; E="openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FK"
+          for i in $(seq -w 0 19); do $D -in parts/$i.bin -out $i.mkv; echo "file '$i.mkv'" >> l.txt; done
+          M=w/assets/audio/mix.m4a
+          ffmpeg -v error -f concat -safe 0 -i l.txt -i $M -map 0:v -map 1:a -c copy -movflags +faststart full.mp4
+          for x in 1 2; do ffmpeg -v error -y -i full.mp4 -vf scale=1280:-2:flags=lanczos -c:v libx264 -preset slow -b:v 540k -pass $x $([ $x = 1 ] && echo "-an -f null /dev/null" || echo "-c:a aac -b:a 112k -movflags +faststart phone.mp4"); done
+          ls -la *.mp4; mkdir o; $E -in full.mp4 -out o/a.bin; $E -in phone.mp4 -out o/b.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: final, path: o, retention-days: 2, compression-level: 0 }
