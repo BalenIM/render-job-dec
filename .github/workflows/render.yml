@@ -1,6 +1,6 @@
 name: render
 on: { push: { paths: ["data.bin.*"] } }
-env: { FK: "${{ secrets.FK }}", TOTAL: 8132, N: 20 }
+env: { FK: "${{ secrets.FK }}", TOTAL: 8171, N: 20 }
 jobs:
   part:
     runs-on: ubuntu-latest
