@@ -1,22 +1,43 @@
 name: deliver
 on: push
 permissions: { actions: read, contents: read }
-env: { FK: "${{ secrets.FK }}" }
+env: { FK: "${{ secrets.FK }}", TOTAL: 9946, N: 20 }
 jobs:
+  part:
+    runs-on: ubuntu-latest
+    strategy: { matrix: { p: [3, 15] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+      - run: |
+          mkdir w && cat data.bin.* | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK | tar xf - -C w
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK -in fix.bin -out w/film.html
+          cd w && npm init -y >/dev/null && npm i puppeteer-core@24 --silent
+          P=${{ matrix.p }}; A=$((TOTAL*P/N)); B=$((TOTAL*(P+1)/N)); node render.cjs $A $B out.mkv || node render.cjs $A $B out.mkv
+          C=$(ffprobe -v error -count_packets -select_streams v -show_entries stream=nb_read_packets -of csv=p=0 out.mkv); [ "${C%,}" = "$((B-A))" ]
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FK -in out.mkv -out ../$(printf %02d $P).bin
+      - uses: actions/upload-artifact@v4
+        with: { name: "q${{ matrix.p }}", path: "${{ matrix.p == 3 && '03' || '15' }}.bin", retention-days: 1, compression-level: 0 }
   go:
+    needs: part
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - run: command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
       - uses: actions/download-artifact@v4
-        with: { name: final, path: i, run-id: 52453036606, github-token: "${{ github.token }}" }
+        with: { pattern: "p*", merge-multiple: true, path: old, run-id: 52453036606, github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "q*", merge-multiple: true, path: new }
       - run: |
           D="openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FK"; E="openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FK"
-          $D -in i/a.bin -out full.mp4; $D -in i/b.bin -out phone.mp4; rm -r i; ls -la *.mp4
-          C="-c:v libx264 -preset medium -tune film -b:v 8M -maxrate 16M -bufsize 24M -pix_fmt yuv420p"
-          ffmpeg -v error -y -i full.mp4 $C -pass 1 -an -f null /dev/null
-          ffmpeg -v error -y -i full.mp4 $C -pass 2 -c:a copy -movflags +faststart film.mp4
-          for f in full film; do ffprobe -v error -count_packets -show_entries stream=codec_type,duration,nb_read_packets -of csv=p=0 $f.mp4; done; ls -la *.mp4
-          mkdir a b; $E -in film.mp4 -out a/a.bin; $E -in phone.mp4 -out b/b.bin
+          mkdir w && cat data.bin.* | $D | tar xf - -C w; ls new; cp new/03.bin new/15.bin old/
+          for i in $(seq -w 0 19); do $D -in old/$i.bin -out $i.mkv; echo "file '$i.mkv'" >> l.txt; done
+          ffmpeg -v error -f concat -safe 0 -i l.txt -i w/assets/audio/mix.m4a -map 0:v -map 1:a -c copy full.mp4; rm -r old
+          for x in 1 2; do
+          ffmpeg -v error -y -i full.mp4 -c:v libx264 -preset medium -tune film -b:v 6M -maxrate 14M -bufsize 20M -pix_fmt yuv420p -pass $x -passlogfile f $([ $x = 1 ] && echo "-an -f null /dev/null" || echo "-c:a copy -movflags +faststart film.mp4") &
+          ffmpeg -v error -y -i full.mp4 -vf scale=1280:-2:flags=lanczos -c:v libx264 -preset slow -b:v 540k -pass $x -passlogfile p $([ $x = 1 ] && echo "-an -f null /dev/null" || echo "-c:a aac -b:a 112k -movflags +faststart phone.mp4") &
+          wait; done
+          ls -la *.mp4; mkdir a b; $E -in film.mp4 -out a/a.bin; $E -in phone.mp4 -out b/b.bin
       - uses: actions/upload-artifact@v4
         with: { name: film, path: a, retention-days: 5, compression-level: 0 }
       - uses: actions/upload-artifact@v4
